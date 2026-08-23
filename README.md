@@ -153,7 +153,11 @@ the scenario's content, and **it has exactly one row today**, copied here as
 ("a hand-managed pool of ~5–15 full-fidelity casualty archetypes"; "Casualty
 pool size (POC) | 5–15 archetypes"). So the gap is measured, not asserted: **one
 row exists, five to fifteen are needed.** The offline run adds **6 rows
-alongside** that one — not replacing it — for a pool of 7.
+alongside** that one — not replacing it — for a pool of 7, and as of
+2026-08-23 that is no longer only an offline-run count: a live run's 6
+accepted rows are in the game's live table alongside the hand-authored one,
+for a real pool of 7 — see
+[Assignment #10 — recorded live run](#assignment-10--recorded-live-run).
 
 Unreal keys DataTable rows by `Name`, so a generated row reusing an existing key
 silently overwrites it on import. The run therefore seeds the evaluator's
@@ -606,9 +610,61 @@ that stopped this run would have been wrong, and it didn't.
 sampling — no claim here is a rate, and nothing in it says how often a model
 does any of this. The generated vitals remain clinically plausible
 placeholders with SME validation pending; the pipeline checks internal
-coherence with the GDD, which is not clinical correctness. And
-`output-live/DT_CasualtyArchetypes.generated.csv` has still never been
-imported into UE 5.8, exactly as the offline artifact has not.
+coherence with the GDD, which is not clinical correctness. This specific
+file, `output-live/DT_CasualtyArchetypes.generated.csv`, has still never
+been imported into UE 5.8 — a *different* live run's output has, since:
+see [Assignment #10 — recorded live run](#assignment-10--recorded-live-run)
+below.
+
+## Assignment #10 — recorded live run
+
+A second live run, recorded start to finish and against the current
+28-field schema (see
+[Schema growth](#schema-growth-the-verb-12-stabilization-gate)) — the first
+time the five VERB-12 fields have gone through the live path rather than
+only the offline fixtures. One continuous take: the run itself, the
+generated CSV, importing it into the Unreal editor, and PIE with a casualty
+running a generated row.
+
+**[Watch the recording](https://github.com/cjosewski/golden-hour-ger-pipeline/releases/download/a10-live-run-2026-08-23/golden-hour-a10-pipeline-run.mp4)**
+· [release page](https://github.com/cjosewski/golden-hour-ger-pipeline/releases/tag/a10-live-run-2026-08-23)
+
+`uv run python -m pipeline --out output-live-a10` →
+[`run_summary.json`](output-live-a10/run_summary.json). Every number below
+is quoted from that file and from its sibling
+[`usage.json`](output-live-a10/usage.json) — self-test **28** asserts each
+one is still present in this section, the same drift guard self-test 15b
+already holds on the architecture diagram, so a hand-edit here that drifts
+from the committed artifact fails the suite rather than going unnoticed.
+
+- **7 requested, 6 accepted, 1 escalated** — 14 drafts evaluated, 14 role
+  calls (7 generator + 7 refiner). The one escalation,
+  `abdominal_evisceration`, is the same request key and the same
+  criterion-(d) misconception as its A6 escalation above: the refiner chased
+  `HemorrhageControlledFlowThreshold` and `HemorrhageInsultMagnitude01`
+  toward — but never onto — the exact `0.0` the derivation requires,
+  asymptotic across all three attempts (0.25 → 0.05 → 0.05, with the
+  threshold itself dropped to 0.01 on the last attempt rather than the
+  magnitude reaching zero). Not written to the CSV; see
+  [`output-live-a10/escalations/abdominal_evisceration.md`](output-live-a10/escalations/abdominal_evisceration.md).
+- **Usage**: **14 API calls**, **57,581 input tokens**, **12,683 output
+  tokens**, **$0.362988 estimated cost**. Requested model
+  `claude-sonnet-4-5`; the Messages API resolved it to the dated snapshot
+  `claude-sonnet-4-5-20250929`, which is what `message.usage` actually
+  reports — `PRICING` had to be extended to cover that exact id (the first
+  take priced to `null` before that fix, by design: warn, never guess — see
+  [Usage ledger and actual run cost](#usage-ledger-and-actual-run-cost)).
+- Run at `2026-08-23T19:53:02+00:00`.
+
+**What happened downstream, the same day.** The generated CSV — 29 columns,
+`Casualty_IED_LegHemorrhage_T1_v2` and five other accepted rows — was
+imported into the game's live `DT_CasualtyArchetypes`, alongside the one
+hand-authored row, for a table of 7. The level's casualty (`BP_Gavin`) now
+defaults to the generated row `Casualty_IED_LegHemorrhage_T1_v2` rather than
+the hand-authored one — not a claim taken on the CSV's word: verified in
+PIE, with the live Pulse physiology reporting the row's authored 108 bpm
+heart rate (the hand-authored row's value is 71). Playable build:
+[golden-hour-demo](https://github.com/cjosewski/golden-hour-demo).
 
 ## Repo layout
 
@@ -693,15 +749,21 @@ imported into UE 5.8, exactly as the offline artifact has not.
   **What remains unverified about the live path is anything rate-like** — this is
   one run of one model at default sampling, so it establishes that these things
   happen, never how often.
-- **Import into the real Unreal DataTable.** The header is byte-identical to the
-  file that already imports and the column order is derived from the row model,
-  but nobody has imported the generated file into UE 5.8 and confirmed every
-  column maps — the same is true of the five columns VERB-12 just added, one
-  step further removed since the offline artifacts committed here still
-  predate them (see [Schema growth](#schema-growth-the-verb-12-stabilization-gate)).
-  It also writes some whole numbers bare where the exemplar writes a trailing
-  `.0` (`120` vs `120.0`); both parse identically as floats, but that is
-  reasoned, not observed in the editor.
+- ~~**Import into the real Unreal DataTable.**~~ **Done, 2026-08-23** — see
+  [Assignment #10 — recorded live run](#assignment-10--recorded-live-run) and
+  the recording linked there: the A10 run's generated CSV, all 29 columns
+  including the five VERB-12 added, imported into the live
+  `DT_CasualtyArchetypes` and the level's casualty now spawns from a
+  generated row in PIE. That is verification of *a* generated file — the two
+  specific files committed in this repo,
+  [`output/DT_CasualtyArchetypes.generated.csv`](output/DT_CasualtyArchetypes.generated.csv)
+  and
+  [`output-live/DT_CasualtyArchetypes.generated.csv`](output-live/DT_CasualtyArchetypes.generated.csv),
+  are both pre-VERB-12 snapshots and have still never themselves been
+  imported. It also writes some whole numbers bare where the exemplar writes
+  a trailing `.0` (`120` vs `120.0`); both parse identically as floats, and
+  the A10 import is now direct evidence neither form breaks the DataTable
+  importer, not just reasoning about how floats parse.
 - **The clinical accuracy of the generated vitals.** Every number is a
   clinically plausible placeholder with SME validation pending — R3 makes the
   rows say so and the notes file carries that into the artifact. The pipeline

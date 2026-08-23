@@ -1,10 +1,11 @@
 """Offline self-test. No API key, no network.
 
-Twenty-seven numbered sections covering the SALT derivation, the evaluator's
+Twenty-eight numbered sections covering the SALT derivation, the evaluator's
 rule families, the circuit breaker at both levels, the knowledge-base loaders,
 the prompt builders, the CSV contract, the run log's rendering, the GER loop's
 recovery from a failed role call, the per-call usage ledger Assignment #10
-added, and the VERB-12 stabilization-gate schema growth. Run with:
+added, the VERB-12 stabilization-gate schema growth, and the recorded A10
+live run. Run with:
 
     uv run python -m pipeline --selftest
 
@@ -57,6 +58,16 @@ the two new min/max bands and the new hold-steps count. Fixed synthetic
 numbers throughout, each case isolating one failure mode — order alone,
 range alone, and (27h/27i) both at once, to prove `_ordered_band` really does
 combine them into one violation rather than two.
+
+Section 28 is a drift guard on prose rather than on a diagram — the same
+discipline self-test 15b already holds on the embedded architecture diagram,
+applied to the README's "Assignment #10" section. Every number that section
+states (accepted/escalated counts, token totals, API call count, estimated
+cost, the requested-vs-resolved model id) is read back out of the committed
+`output-live-a10/run_summary.json` and `usage.json` here, so a hand-edit to
+either the README or the artifact that lets the two drift apart fails the
+suite instead of shipping as a quiet inaccuracy — the exact failure mode this
+project's own two prior hand-typed-count bugs both were.
 """
 
 from __future__ import annotations
@@ -2336,6 +2347,126 @@ def run_selftest() -> int:
         and "not strictly below" in both_hr_detail,
         f"Detail: {both_hr_detail!r}",
     )
+
+    # ------------------------------------------------------------------
+    print("")
+    print("[28] README's Assignment #10 numbers match output-live-a10/ (drift guard)")
+    # ------------------------------------------------------------------
+    # The same discipline self-test 15b already holds on the architecture
+    # diagram, applied to prose instead of a diagram: every number quoted in
+    # the README's A10 section is read back out of the committed run
+    # artifact here, so a hand-edit that drifts from it fails the suite
+    # instead of shipping unnoticed. This is a report about one already-run,
+    # already-committed live run (output-live-a10/) — it reads that
+    # artifact, it does not make a network call.
+    a10_summary_path = REPO_ROOT / "output-live-a10" / "run_summary.json"
+    a10_usage_path = REPO_ROOT / "output-live-a10" / "usage.json"
+    readme_text = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    a10_section_marker = "## Assignment #10 — recorded live run"
+    a10_start = readme_text.find(a10_section_marker)
+    a10_end = readme_text.find("\n## ", a10_start + 1) if a10_start != -1 else -1
+    a10_section = (
+        readme_text[a10_start:a10_end]
+        if a10_start != -1 and a10_end != -1
+        else ""
+    )
+    # Whitespace-normalised, matching evaluator.has_placeholder_label's own
+    # pattern: markdown line-wrapping inside a bold span (`**12,683 output
+
+    # tokens**`) must not make an honestly-quoted figure look "missing".
+    a10_section_normalized = " ".join(a10_section.split())
+    r.check(
+        "28a the README has an Assignment #10 section to check",
+        bool(a10_section),
+        f"Looked for {a10_section_marker!r} followed by a later '## ' "
+        f"heading in README.md. Found section: {bool(a10_section)}.",
+    )
+
+    if a10_summary_path.is_file():
+        a10_summary = json.loads(a10_summary_path.read_text(encoding="utf-8"))
+        a10_usage = (
+            json.loads(a10_usage_path.read_text(encoding="utf-8"))
+            if a10_usage_path.is_file()
+            else {}
+        )
+        expected_substrings = [
+            f"{a10_summary['requested']} requested",
+            f"{a10_summary['accepted']} accepted",
+            f"{a10_summary['escalated']} escalated",
+            f"{a10_summary['total_attempts']} drafts evaluated",
+            f"{a10_summary['total_role_calls']} role",
+            f"{a10_summary['generator_calls']} generator",
+            f"{a10_summary['refiner_calls']} refiner",
+            f"{a10_summary['api_call_count']} API calls",
+            f"{a10_summary['total_input_tokens']:,} input tokens",
+            f"{a10_summary['total_output_tokens']:,} output tokens",
+            str(a10_summary["estimated_cost_usd"]),
+            a10_summary["generated_at"],
+            *a10_summary.get("escalated_keys", []),
+        ]
+        missing = [
+            s
+            for s in expected_substrings
+            if " ".join(s.split()) not in a10_section_normalized
+        ]
+        r.check(
+            "28b every run_summary.json figure quoted in the README section "
+            "is actually present",
+            a10_start != -1 and not missing,
+            "The README must quote these numbers verbatim, not retype them — "
+            f"a hand-edit that drifts from output-live-a10/run_summary.json "
+            f"must fail here. Missing from the README section: {missing}.",
+        )
+
+        r.check(
+            "28c the model note matches the alias-vs-snapshot pricing fix "
+            "(commit 927fc54)",
+            a10_summary["model"] in a10_section_normalized
+            and all(
+                call["model"] in a10_section_normalized
+                for call in a10_usage.get("calls", [])
+            ),
+            "run_summary.json's requested model and every dated snapshot id "
+            "usage.json actually recorded must both appear, since the whole "
+            "point of the cited fix is that these two differ. Requested: "
+            f"{a10_summary['model']!r}. Snapshot ids seen: "
+            f"{sorted({c['model'] for c in a10_usage.get('calls', [])})}.",
+        )
+
+        r.check(
+            "28d the cost figure the README states is the one PRICING "
+            "actually derives from the ledger, not a copy of the JSON field",
+            estimate_call_cost_usd(
+                a10_usage.get("calls", [{}])[0].get("model", ""),
+                a10_summary["total_input_tokens"],
+                a10_summary["total_output_tokens"],
+            )[0]
+            is not None
+            and abs(
+                estimate_call_cost_usd(
+                    a10_usage.get("calls", [{}])[0].get("model", ""),
+                    a10_summary["total_input_tokens"],
+                    a10_summary["total_output_tokens"],
+                )[0]
+                - a10_summary["estimated_cost_usd"]
+            )
+            < 1e-6,
+            "Pricing 57,581 input + 12,683 output tokens at the recorded "
+            "model's PRICING entry must reproduce run_summary.json's own "
+            f"estimated_cost_usd ({a10_summary['estimated_cost_usd']}), or "
+            "the committed artifact and the pricing table have silently "
+            "diverged.",
+        )
+    else:
+        r.check(
+            "28b every run_summary.json figure quoted in the README section "
+            "is actually present",
+            False,
+            f"{a10_summary_path} does not exist — section 28 has nothing to "
+            "check the README against. If output-live-a10/ was intentionally "
+            "removed, section 28 (and the README section it guards) need to "
+            "be removed together, not left checking a deleted file.",
+        )
 
     # ------------------------------------------------------------------
     print("")
