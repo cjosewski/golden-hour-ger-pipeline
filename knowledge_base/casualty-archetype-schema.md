@@ -146,6 +146,22 @@ tuning.
 |---|---|---|---|---|
 | `CasualtyCharacterAssetPath` | string (soft-path workaround) | `""` (to be filled once ART-01 delivers the asset) | PULSE-12 | Reference to the MetaHuman/character Blueprint this archetype spawns as — required for `BP_Casualty` to "spawn entirely from its archetype row" per the PULSE-12 task row. |
 
+### Group 8 — Stabilization gate (VERB-12, added 2026-08-17)
+
+*(Added by this addendum — see § Addendum 2026-08-17 below for provenance,
+the field-order finding, and the type-correction note. Placed here, after
+Group 7 rather than interleaved earlier, purely for document readability —
+the live struct's actual field order is the authority, and it is Group 7
+followed by Group 8, not Group 8 inserted before Group 7's field.)*
+
+| Field | Type | Default (Tier-1 exemplar) | Consumer | Purpose |
+|---|---|---|---|---|
+| `StabilizedHeartRateMinBpm` | float | `55` — clinically plausible placeholder, SME validation pending | BP_Casualty.CheckVitalsStabilized | Lower bound of the post-intervention resting heart-rate band this casualty must hold inside to be detected stabilized. |
+| `StabilizedHeartRateMaxBpm` | float | `110` — clinically plausible placeholder, SME validation pending | BP_Casualty.CheckVitalsStabilized | Upper bound of the same band. Must be strictly above the Min. |
+| `StabilizedRespirationRateMinBpm` | float | `8` — clinically plausible placeholder, SME validation pending | BP_Casualty.CheckVitalsStabilized | Lower bound of the post-intervention resting respiration-rate band. |
+| `StabilizedRespirationRateMaxBpm` | float | `24` — clinically plausible placeholder, SME validation pending | BP_Casualty.CheckVitalsStabilized | Upper bound of the same band. Must be strictly above the Min. |
+| `StabilizedHoldSimSteps` | integer | `100` — safety-margin placeholder, NOT yet stopwatch-measured against packaged VR framerate | BP_Casualty.CheckVitalsStabilized | Number of consecutive Pulse simulation-step deliveries HR and RR must both sit inside their bands before `EndScenario(false)` fires (reason: Stabilized). Counts sim-step deliveries, never wall-clock. |
+
 ### Type-restriction notes
 
 The editor tooling used to author this struct does not support UE's native
@@ -548,3 +564,94 @@ plugin surface.)*
    Blueprint exists yet. `BP_Casualty` registry-classifies the reference
    and falls back to a placeholder visual until MetaHuman assembly produces
    a spawnable output (PULSE-12 spec §3.5; product decision 2026-07-29).
+
+## Addendum — 2026-08-17 (VERB-12: `F_CasualtyArchetypeRow` grows 23 → 28
+fields — Group 8, stabilization gate)
+
+*(Dated addendum per this repo's decision-record practice; the earlier text
+is left standing. Authority, all in the game repo: commits `dd7310c8` ("fix
+verb-12: rewire stabilization gate to the measured control signal") and
+`eead92b2` ("test(verb-12): prove the auto-end chain end to end; raise the
+hold placeholder"), and the full session log,
+`production/decisions/2026-08-17-verb-12-build-spec.md`. **Note on
+provenance**: this addendum currently exists only in this pipeline's
+`knowledge_base/` copy — the game repo's own
+`production/decisions/2026-07-24-casualty-archetype-schema.md` does not yet
+carry it, only its own build-spec log does. This repo's README describes
+`knowledge_base/` as files "copied verbatim from the game repo"; that is
+true of the pre-2026-08-17 text above, not yet of this section. Mirror this
+addendum back to the game repo's decision record to close that gap.)*
+
+VERB-12 (the stabilization gate: an intervention that holds vitals in-band
+for a sustained period auto-ends the scenario as "Stabilized") added five new
+fields to the live `F_CasualtyArchetypeRow` struct — Group 8 above — taking
+it from the 23 authored fields recorded at VERB-01/VERB-02 to **28**. The
+DataTable's own `Name` key column is unaffected, so the CSV header grows from
+24 columns to **29**.
+
+**Field order — verified, not assumed.** The five new fields are **appended
+after** Group 7 (`CasualtyCharacterAssetPath`), not inserted before it. Two
+independent pieces of evidence agree: (1) the build spec's own added-field
+list writes them in exactly this order —
+`StabilizedHeartRateMinBpm, StabilizedHeartRateMaxBpm,
+StabilizedRespirationRateMinBpm, StabilizedRespirationRateMaxBpm,
+StabilizedHoldSimSteps` — under a note that they were "added to
+`F_CasualtyArchetypeRow`", with no mention of reordering the existing 23; (2)
+the same log's desk-pass entry pin-verifies it directly: "exactly 5 of the
+Break node's 28 outputs are connected (indices 23–27); all 23 original
+columns are untouched" — the *last* five of 28 (0-indexed 23–27), which is
+only possible if the five new fields sit after the original 23 rather than
+before `CasualtyCharacterAssetPath` (which would instead have pushed that
+field to index 27 and put the new fields at 22–26). `ArchetypeRow` in
+`pipeline/schema.py` declares them in this verified order.
+
+**A same-day type defect, caught and fixed before any placeholder was
+written.** The struct-creation tooling initially typed
+`StabilizedHeartRateMaxBpm` as **Boolean** instead of **Float** — a
+mistyped field silently accepted by the tool, the same class of tooling
+defect this document's Build-verification section already records for the
+stray `MemberVar_0` field. A Boolean cannot carry an upper heart-rate bound,
+so `CheckVitalsStabilized`'s band comparison could not be authored until it
+was fixed. The owner corrected the field type in the struct editor the same
+day (there is no bridge tool for `UserDefinedStruct` field types); the fix
+was verified **not** to have disturbed any of the row's other 23 original
+values — captured as an explicit pre-fix baseline and diffed field-by-field
+against the post-fix save, matching on every field including the two
+highest-consequence ones (`ConsciousnessAlteredThreshold01`,
+`ConsciousnessUnconsciousThreshold01`) and `CasualtyCharacterAssetPath`.
+
+**Placeholder values — clinically plausible, SME validation pending, and one
+number explicitly not yet trusted.** The Tier-1 exemplar row
+(`Casualty_IED_LegHemorrhage_T1`) was set to HR band 55–110 bpm, RR band
+8–24 bpm, and a hold of 100 simulation-step deliveries (raised from an
+initial 50 the same day, as a safety margin against the possibility that
+Pulse's `OnSimulationStep` delivery is frame-coupled rather than fixed-rate —
+the build spec is explicit that this number "is NOT to be trusted until
+measured" against packaged VR framerate in a later in-headset session).
+These are the values this repo's exemplar CSV and offline fixtures now carry.
+
+**`CasualtyCharacterAssetPath` also changed, independently of VERB-12.** The
+same pre-fix baseline capture records the live table's fill value as
+`/Game/MetaHumans/Gavin/Body/m_med_nrw_body.m_med_nrw_body` — the Gavin
+MetaHuman body, the same path `BP_Casualty`'s own `CasualtyVisualPath` CDO
+default already used as its runtime fallback — superseding the
+`/Game/GoldenHour/Characters/CasualtyT1/Casualty_01` value the 2026-07-26 and
+2026-07-29 addenda above describe. That path change is unrelated to the
+stabilization-gate work; it is recorded here only because this addendum is
+where this repo's exemplar CSV is updated to match the live table, and the
+row's other 23 fields changed nothing else. The two addenda above are left
+standing as the accurate history of that field's *earlier* value, not
+retracted.
+
+**This pipeline's evaluator adds three new deterministic R2 rules**
+(`R2_STABILIZED_HR_BAND`, `R2_STABILIZED_RR_BAND`,
+`R2_STABILIZED_HOLD_STEPS_RANGE` in `pipeline/evaluator.py`) checking Min
+strictly below Max and both bounds inside a safe range for the two bpm
+bands, and a positive-integer range for the hold. No `knowledge_base/`
+document (including this one) yet publishes a *safe range* for these three
+quantities — only the exemplar's own chosen values, above. The ranges these
+rules check ([30, 200] bpm, [4, 60] bpm, [1, 1000] steps) are this pipeline's
+own guard-rail bounds, recorded as such rather than attributed to a GDD that
+has not spoken on them; narrow them if `triage-system.md` or
+`treatment-interventions.md` ever formalizes a stabilization tuning-knob
+entry.

@@ -21,7 +21,7 @@ than scripted animation.
 |---|---|
 | **Working Pipeline** | [`orchestrate.py`](pipeline/orchestrate.py) runs the full loop with the circuit breaker and writes every artifact. `--offline`: 7 requests, 6 accepted, 1 escalated, 13 drafts, breaker tripped on the designed unfixable item. `--selftest`: 98/98, including two runs driven into a temp directory that prove an escalated row never reaches the CSV and that the run-level breaker actually stops a run, and two more that drive the per-call usage ledger through the same real loop. **Live against `claude-sonnet-4-5`**: 7 requested, 5 accepted, 2 escalated, 16 drafts, 16 role calls, breaker tripped on the no-progress policy — same code path, no fixtures ([`output-live/`](output-live)). |
 | **Evaluator Quality** | [`salt.py`](pipeline/salt.py) + [`evaluator.py`](pipeline/evaluator.py) are pure Python, zero LLM — the rule is a decision tree written down in a GDD, so it is decidable, and asking a model would trade a guaranteed answer for a probabilistic one. Four rule families, each with a real catch quoted under *What the pipeline caught*, plus an escalation — and each with a second, independent catch against live model output under *What the live run caught*, including a row-key collision with the shipped table that no clinical review would have flagged. Every rule names its authority: a `knowledge_base/` file and section where a document publishes it, and an explicit "physiological invariant" or engine-behaviour label where none does — never blurred. The exception is `GEN_INVALID_JSON`, not a content rule but the synthetic violation a malformed role reply becomes so the loop can retry it; it cites `pipeline/schema.py`. |
-| **Game Connection** | The content type is the real `DT_CasualtyArchetypes`, whose 24-column header the generated CSV reproduces byte-for-byte (self-test 15a guards it), shipped with the sibling notes file the project's own data rule requires. The gap is evidenced, the rule is quoted from `triage-system.md`, the field semantics and vitals gate come from the project's schema decision record, and the single escalation lands on the game's live `[To be designed]` open question. |
+| **Game Connection** | The content type is the real `DT_CasualtyArchetypes`, whose header the generated CSV reproduces byte-for-byte (self-test 15a derives both sides from the same source rather than comparing two typed-out numbers), shipped with the sibling notes file the project's own data rule requires. The gap is evidenced, the rule is quoted from `triage-system.md`, the field semantics and vitals gate come from the project's schema decision record, the schema itself tracks the live struct's 2026-08-17 growth (see [Schema growth](#schema-growth-the-verb-12-stabilization-gate)), and the single escalation lands on the game's live `[To be designed]` open question. |
 | **ReadMe** | This file: the game, zero-credential commands up front, the verbatim declaration with its provenance caveat, the three bugs this found in my own evaluator, the evidenced gap, the rule with file and section, the diagram, real quoted findings, and an explicit verified-vs-not section. |
 
 ## How to run
@@ -96,6 +96,18 @@ rates", and names `triage-system.md`'s ground-truth data as its input. What it
 does **not** contain is the arithmetic: its Formulas section is
 `[To be designed]`. The mechanism by which a wrong ground truth reaches the
 trainee is specified; the exact penalty is not designed yet.
+
+A clarification on point 1, similarly left in place rather than edited into
+the quote above. "23-field rows" was accurate the day this was written — the
+game repo's `F_CasualtyArchetypeRow` struct as VERB-01/VERB-02 built it. On
+2026-08-17, VERB-12 (the stabilization gate) added five more fields on top of
+that, unrelated to the graded SALT rule: `pipeline/schema.py`'s
+`ArchetypeRow` and this repo's exemplar CSV now carry 28 authored fields, not
+23 — see `knowledge_base/casualty-archetype-schema.md` § Addendum 2026-08-17
+for the field list, and [Schema growth: the VERB-12 stabilization
+gate](#schema-growth-the-verb-12-stabilization-gate) below for what changed
+in this pipeline to track it. The declaration's own text is left untouched as
+the historical prediction it is; this paragraph is the update.
 
 ## Did it catch something I would have missed? Yes — three times, in my own evaluator
 
@@ -253,8 +265,8 @@ flowchart TD
     STOP --> WRITE
     WRITE[["write_outputs — runs in a finally,<br/>so a run that dies mid-way still<br/>ships everything completed"]]
 
-    WRITE --> CSV[("output/DT_CasualtyArchetypes.generated.csv<br/>accepted rows only, 24 columns,<br/>header identical to the exemplar")]
-    WRITE --> NOTES[("output/DT_CasualtyArchetypes.generated.notes.md<br/>the CSV's sibling notes file — placeholder<br/>labelling and per-row provenance the<br/>24 columns cannot carry")]
+    WRITE --> CSV[("output/DT_CasualtyArchetypes.generated.csv<br/>accepted rows only, header identical to the exemplar")]
+    WRITE --> NOTES[("output/DT_CasualtyArchetypes.generated.notes.md<br/>the CSV's sibling notes file — placeholder<br/>labelling and per-row provenance the<br/>columns cannot carry")]
     WRITE --> JSON[("output/archetypes.json<br/>rows + triage_intent")]
     WRITE -->|"every draft, every finding"| LOG[("output/ger_log.md")]
     WRITE --> ESCFILE[("output/escalations/&lt;key&gt;.md<br/>trip reason + attempt history<br/>+ the decision a human must make")]
@@ -299,7 +311,7 @@ success.
 
 | File | Contents |
 |---|---|
-| [`DT_CasualtyArchetypes.generated.csv`](output/DT_CasualtyArchetypes.generated.csv) | Accepted rows only, header byte-identical to the exemplar, directly importable. Its 24 columns are the row struct's 23 authored fields plus the `Name` key column Unreal supplies for every DataTable — which is why the declaration says 23 and this says 24 |
+| [`DT_CasualtyArchetypes.generated.csv`](output/DT_CasualtyArchetypes.generated.csv) | Accepted rows only, header byte-identical to the exemplar (self-test 15a derives both sides from the same source rather than comparing two typed-out numbers), directly importable. Its columns are the row struct's authored fields plus the `Name` key column Unreal supplies for every DataTable |
 | [`DT_CasualtyArchetypes.generated.notes.md`](output/DT_CasualtyArchetypes.generated.notes.md) | The CSV's sibling notes file: per-row placeholder labelling, declared vs derived category, and what the run refused to ship. Required by [`data-files.md`](knowledge_base/data-files.md) § Carve-out — Unreal's CSV importer has no comment syntax, so provenance goes in a sibling `<Name>.notes.md`, never inline |
 | [`archetypes.json`](output/archetypes.json) | Full accepted records, including the `triage_intent` the CSV cannot carry |
 | [`ger_log.md`](output/ger_log.md) | Per item, per attempt: the draft, every violation with its authority, **what each refine actually changed**, the verdict |
@@ -349,6 +361,51 @@ has an actual cost of exactly zero dollars, which is different from a run
 whose cost is unknown. This is the "actual run cost" ELVTR Assignment #10
 asks for: read off the real usage this specific run recorded, not a
 hypothesis applied after the fact.
+
+## Schema growth: the VERB-12 stabilization gate
+
+The game repo's `F_CasualtyArchetypeRow` struct grew on 2026-08-17, after
+this repo's Pre-Build Declaration was written. VERB-12 — a stabilization
+gate that auto-ends the scenario once a treated casualty's vitals hold
+steady for a while — added five fields on top of the 23 the declaration
+names: `StabilizedHeartRateMinBpm`, `StabilizedHeartRateMaxBpm`,
+`StabilizedRespirationRateMinBpm`, `StabilizedRespirationRateMaxBpm` (all
+four float, same type family as every other Bpm field on the row) and
+`StabilizedHoldSimSteps` (integer — a simulation-step count, not a
+physiological reading). They are appended after `CasualtyCharacterAssetPath`,
+not inserted earlier in the row — verified against the game repo's own
+build-spec pin-index evidence, not assumed; see
+[`knowledge_base/casualty-archetype-schema.md`](knowledge_base/casualty-archetype-schema.md)
+§ Addendum 2026-08-17 for the full field list, the field-order evidence, and
+a same-day type-correction defect (one field briefly landed as Boolean
+instead of Float) this addendum also records.
+
+`pipeline/schema.py`'s `ArchetypeRow`, the exemplar CSV, the offline
+fixtures and the live generator prompt all carry the five new fields now.
+The evaluator adds three deterministic rules under the R2 family —
+`R2_STABILIZED_HR_BAND`, `R2_STABILIZED_RR_BAND` (each: Min strictly below
+Max, both bounds inside a documented safe range) and
+`R2_STABILIZED_HOLD_STEPS_RANGE` (a positive integer inside its own safe
+range) — self-test section 27. No `knowledge_base/` document yet publishes a
+*safe range* for these three quantities the way `triage-system.md` and
+`treatment-interventions.md` do for the pre-existing tuning knobs; the ranges
+these rules check are this pipeline's own guard-rail bounds, recorded as
+such in the same addendum rather than attributed to a GDD that has not
+spoken on them.
+
+**Two things this repo's own committed evidence does not yet reflect.**
+[`output/`](output) and [`output-live/`](output-live) predate this schema
+growth — both still show the pre-VERB-12, 24-column shape, because neither
+is touched by this change (the same rule that protects `usage.json`'s
+addition in the section above). Re-running either mode regenerates them at
+the current 29-column shape. Second: the addendum documenting this growth
+currently exists only in this repo's `knowledge_base/` copy of the schema
+decision record, not yet in the game repo's own
+`production/decisions/2026-07-24-casualty-archetype-schema.md` — this
+repo's own "copied verbatim from the game repo" claim (see
+[Repo layout](#repo-layout)) is accurate for everything written before
+2026-08-17 and not yet accurate for this addendum; mirroring it back to the
+game repo is unfinished follow-up, not silently skipped.
 
 ## What the pipeline caught
 
@@ -638,10 +695,13 @@ imported into UE 5.8, exactly as the offline artifact has not.
   happen, never how often.
 - **Import into the real Unreal DataTable.** The header is byte-identical to the
   file that already imports and the column order is derived from the row model,
-  but nobody has imported the generated file into UE 5.8 and confirmed all 24
-  columns map. It also writes some whole numbers bare where the exemplar writes
-  a trailing `.0` (`120` vs `120.0`); both parse identically as floats, but that
-  is reasoned, not observed in the editor.
+  but nobody has imported the generated file into UE 5.8 and confirmed every
+  column maps — the same is true of the five columns VERB-12 just added, one
+  step further removed since the offline artifacts committed here still
+  predate them (see [Schema growth](#schema-growth-the-verb-12-stabilization-gate)).
+  It also writes some whole numbers bare where the exemplar writes a trailing
+  `.0` (`120` vs `120.0`); both parse identically as floats, but that is
+  reasoned, not observed in the editor.
 - **The clinical accuracy of the generated vitals.** Every number is a
   clinically plausible placeholder with SME validation pending — R3 makes the
   rows say so and the notes file carries that into the artifact. The pipeline

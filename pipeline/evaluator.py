@@ -44,6 +44,19 @@ RR_DISTRESS_THRESHOLD_BAND = (25.0, 35.0)
 # Knobs carries the same knob and the same range.
 TOURNIQUET_WINDOW_BAND = (60.0, 180.0)
 
+# Group 8 — Stabilization gate (VERB-12, added 2026-08-17). Unlike the two
+# bands above, no `knowledge_base/` GDD publishes a safe range for these three
+# fields yet — VERB-12 is a new mechanic, not (yet) a documented tuning knob in
+# `triage-system.md` or `treatment-interventions.md`. These are this
+# pipeline's own guard-rail bounds — loosely physiologically plausible for a
+# stabilized adult casualty, and generous enough not to reject the exemplar's
+# own placeholder band (HR 55-110, RR 8-24, hold 100) — recorded honestly as
+# such in `casualty-archetype-schema.md` § Addendum 2026-08-17, not borrowed
+# from a GDD that has not spoken on them. Narrow these once a GDD does.
+STABILIZED_HEART_RATE_BAND = (30.0, 200.0)
+STABILIZED_RESPIRATION_RATE_BAND = (4.0, 60.0)
+STABILIZED_HOLD_SIM_STEPS_BAND = (1, 1000)
+
 # `casualty-archetype-schema.md` § Type-restriction notes — every asset
 # reference on this row is "typed as a plain `string` holding the asset's
 # content path (e.g. `/Game/GoldenHour/Data/Trajectories/...`)". `/Game/` is
@@ -188,6 +201,54 @@ def _band(
                     f"{field} is {value:g}, outside the documented safe range "
                     f"{low:g}–{high:g}."
                 ),
+            )
+        )
+
+
+def _ordered_band(
+    violations: list[Violation],
+    *,
+    code: str,
+    min_value: float,
+    max_value: float,
+    min_field: str,
+    max_field: str,
+    low: float,
+    high: float,
+    rule: str,
+    gdd_source: str,
+) -> None:
+    """Append one violation covering both a min/max pair's failure modes.
+
+    A stabilization band fails the same way whether the reason is "Min is not
+    below Max" or "one bound sits outside the safe range" — either way the
+    band is unauthorable — so both conditions are checked here under one
+    code, with the detail naming exactly which condition(s) failed rather
+    than a reader having to guess from a single generic message.
+    """
+    problems: list[str] = []
+    if not (low <= min_value <= high):
+        problems.append(
+            f"{min_field} is {min_value:g}, outside the documented safe range "
+            f"{low:g}–{high:g}"
+        )
+    if not (low <= max_value <= high):
+        problems.append(
+            f"{max_field} is {max_value:g}, outside the documented safe range "
+            f"{low:g}–{high:g}"
+        )
+    if min_value >= max_value:
+        problems.append(
+            f"{min_field} ({min_value:g}) is not strictly below {max_field} "
+            f"({max_value:g})"
+        )
+    if problems:
+        violations.append(
+            Violation(
+                code=code,
+                rule=rule,
+                gdd_source=gdd_source,
+                detail="; ".join(problems) + ".",
             )
         )
 
@@ -556,6 +617,56 @@ def evaluate(item: GeneratedArchetype, *, seen_names: set[str]) -> EvaluationRes
         gdd_source="casualty-archetype-schema.md § Group 6 — Expression bands",
     )
 
+    # Group 8 — Stabilization gate (VERB-12). `BP_Casualty.CheckVitalsStabilized`
+    # holds a casualty in-band for `StabilizedHoldSimSteps` sim-steps before
+    # auto-ending the scenario; a band with Min not below Max, or either bound
+    # outside a physiologically sane range, can never be satisfied and would
+    # either auto-end instantly (a degenerate band) or never auto-end at all.
+    _ordered_band(
+        violations,
+        code="R2_STABILIZED_HR_BAND",
+        min_value=row.StabilizedHeartRateMinBpm,
+        max_value=row.StabilizedHeartRateMaxBpm,
+        min_field="StabilizedHeartRateMinBpm",
+        max_field="StabilizedHeartRateMaxBpm",
+        low=STABILIZED_HEART_RATE_BAND[0],
+        high=STABILIZED_HEART_RATE_BAND[1],
+        rule=(
+            "The stabilized heart-rate band must have Min strictly below Max, "
+            "and both bounds must sit inside the documented safe range."
+        ),
+        gdd_source="casualty-archetype-schema.md § Addendum 2026-08-17",
+    )
+    _ordered_band(
+        violations,
+        code="R2_STABILIZED_RR_BAND",
+        min_value=row.StabilizedRespirationRateMinBpm,
+        max_value=row.StabilizedRespirationRateMaxBpm,
+        min_field="StabilizedRespirationRateMinBpm",
+        max_field="StabilizedRespirationRateMaxBpm",
+        low=STABILIZED_RESPIRATION_RATE_BAND[0],
+        high=STABILIZED_RESPIRATION_RATE_BAND[1],
+        rule=(
+            "The stabilized respiration-rate band must have Min strictly "
+            "below Max, and both bounds must sit inside the documented safe "
+            "range."
+        ),
+        gdd_source="casualty-archetype-schema.md § Addendum 2026-08-17",
+    )
+    _band(
+        violations,
+        code="R2_STABILIZED_HOLD_STEPS_RANGE",
+        value=row.StabilizedHoldSimSteps,
+        low=STABILIZED_HOLD_SIM_STEPS_BAND[0],
+        high=STABILIZED_HOLD_SIM_STEPS_BAND[1],
+        field="StabilizedHoldSimSteps",
+        rule=(
+            "The stabilization hold is a count of simulation steps and must "
+            "be a positive number inside the documented safe range."
+        ),
+        gdd_source="casualty-archetype-schema.md § Addendum 2026-08-17",
+    )
+
     # ------------------------------------------------------------------
     # R3 — placeholder labelling.
     # ------------------------------------------------------------------
@@ -643,8 +754,8 @@ def evaluate(item: GeneratedArchetype, *, seen_names: set[str]) -> EvaluationRes
                     "surfacing only in a packaged build' "
                     "(casualty-archetype-schema.md § Addendum 2026-07-26, second "
                     "correction), so the path shape is checked here instead. The "
-                    "same section names the current fill value: "
-                    "/Game/GoldenHour/Characters/CasualtyT1/Casualty_01."
+                    "current fill value, per § Addendum 2026-08-17, is "
+                    "/Game/MetaHumans/Gavin/Body/m_med_nrw_body.m_med_nrw_body."
                 ),
             )
         )

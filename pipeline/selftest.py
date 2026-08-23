@@ -1,10 +1,10 @@
 """Offline self-test. No API key, no network.
 
-Twenty-six numbered sections covering the SALT derivation, the evaluator's
+Twenty-seven numbered sections covering the SALT derivation, the evaluator's
 rule families, the circuit breaker at both levels, the knowledge-base loaders,
 the prompt builders, the CSV contract, the run log's rendering, the GER loop's
-recovery from a failed role call, and the per-call usage ledger Assignment #10
-added. Run with:
+recovery from a failed role call, the per-call usage ledger Assignment #10
+added, and the VERB-12 stabilization-gate schema growth. Run with:
 
     uv run python -m pipeline --selftest
 
@@ -50,6 +50,13 @@ against fixed synthetic numbers, with no role call anywhere in it; 26 drives
 actually wired to the GER loop — which role made which call, in what order,
 attributed to which request — and that the offline fixtures, which carry no
 such attribute, leave it provably empty rather than empty by omission.
+
+Section 27 covers Group 8 (VERB-12, 2026-08-17): the row struct grew from 23
+to 28 authored fields, and the three new `R2_STABILIZED_*` rules that check
+the two new min/max bands and the new hold-steps count. Fixed synthetic
+numbers throughout, each case isolating one failure mode — order alone,
+range alone, and (27h/27i) both at once, to prove `_ordered_band` really does
+combine them into one violation rather than two.
 """
 
 from __future__ import annotations
@@ -1599,9 +1606,10 @@ def run_selftest() -> int:
         and "SME validation pending" in notes_text
         and "Casualty_Selftest_Unfixable" in notes_text
         and "refused to ship" in notes_text,
-        "AuthoringNote is not one of the 24 CSV columns, so the label R3 "
-        "enforces only survives into the artifact if the sibling notes file "
-        "carries it — and the file must also name what was held back.",
+        "AuthoringNote is not one of the DataTable's CSV columns, so the "
+        "label R3 enforces only survives into the artifact if the sibling "
+        "notes file carries it — and the file must also name what was held "
+        "back.",
     )
 
     # 22e/22f exist because the shipped notes file asserted "Three things below
@@ -2124,6 +2132,209 @@ def run_selftest() -> int:
             }
         ],
         f"Got {usage_payload['calls']}.",
+    )
+
+    # ------------------------------------------------------------------
+    print("")
+    print("[27] Group 8 — stabilization gate bands (VERB-12, R2_STABILIZED_*)")
+    # ------------------------------------------------------------------
+    # Fixed synthetic numbers throughout, chosen to isolate exactly one
+    # failure mode per case rather than exercising the exemplar's own values
+    # (which only prove the pass path).
+    stabilized_clean = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(Name="Casualty_Stabilized_Clean"),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27a the exemplar's own stabilization band raises none of the three "
+        "new codes",
+        not (
+            stabilized_clean.codes
+            & {
+                "R2_STABILIZED_HR_BAND",
+                "R2_STABILIZED_RR_BAND",
+                "R2_STABILIZED_HOLD_STEPS_RANGE",
+            }
+        ),
+        "exemplar_shaped_row's defaults mirror the live table's own "
+        f"placeholder band; they must pass cleanly. Codes raised: "
+        f"{sorted(stabilized_clean.codes)}",
+    )
+
+    hr_order_violation = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_HR_Order",
+                StabilizedHeartRateMinBpm=110.0,
+                StabilizedHeartRateMaxBpm=55.0,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27b HR Min >= Max raises R2_STABILIZED_HR_BAND",
+        "R2_STABILIZED_HR_BAND" in hr_order_violation.codes,
+        "110 is not strictly below 55 in Bpm terms; a band that can never be "
+        f"entered is unauthorable. Codes raised: "
+        f"{sorted(hr_order_violation.codes)}",
+    )
+
+    hr_range_violation = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_HR_Range",
+                StabilizedHeartRateMinBpm=20.0,
+                StabilizedHeartRateMaxBpm=250.0,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    hr_range_detail = next(
+        v.detail
+        for v in hr_range_violation.violations
+        if v.code == "R2_STABILIZED_HR_BAND"
+    )
+    r.check(
+        "27c HR bounds outside [30, 200] raise R2_STABILIZED_HR_BAND naming "
+        "both",
+        "R2_STABILIZED_HR_BAND" in hr_range_violation.codes
+        and "StabilizedHeartRateMinBpm is 20" in hr_range_detail
+        and "StabilizedHeartRateMaxBpm is 250" in hr_range_detail,
+        "20 is below the 30 floor and 250 is above the 200 ceiling — both "
+        f"out-of-range bounds must be named. Detail: {hr_range_detail!r}",
+    )
+
+    rr_order_violation = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_RR_Order",
+                StabilizedRespirationRateMinBpm=24.0,
+                StabilizedRespirationRateMaxBpm=8.0,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27d RR Min >= Max raises R2_STABILIZED_RR_BAND",
+        "R2_STABILIZED_RR_BAND" in rr_order_violation.codes,
+        f"Codes raised: {sorted(rr_order_violation.codes)}",
+    )
+
+    rr_range_violation = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_RR_Range",
+                StabilizedRespirationRateMinBpm=1.0,
+                StabilizedRespirationRateMaxBpm=90.0,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27e RR bounds outside [4, 60] raise R2_STABILIZED_RR_BAND",
+        "R2_STABILIZED_RR_BAND" in rr_range_violation.codes,
+        f"Codes raised: {sorted(rr_range_violation.codes)}",
+    )
+
+    hold_too_low = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_Hold_TooLow", StabilizedHoldSimSteps=0
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    hold_too_high = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_Hold_TooHigh",
+                StabilizedHoldSimSteps=1001,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27f StabilizedHoldSimSteps 0 and 1001 both raise "
+        "R2_STABILIZED_HOLD_STEPS_RANGE",
+        "R2_STABILIZED_HOLD_STEPS_RANGE" in hold_too_low.codes
+        and "R2_STABILIZED_HOLD_STEPS_RANGE" in hold_too_high.codes,
+        "0 is below the floor of 1 (a hold of zero steps can never be held "
+        "continuously) and 1001 is above the ceiling of 1000. Codes: "
+        f"low={sorted(hold_too_low.codes)}, high={sorted(hold_too_high.codes)}",
+    )
+
+    hold_boundaries = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_Hold_Boundaries",
+                StabilizedHoldSimSteps=1,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    hold_boundaries_high = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_Hold_BoundariesHigh",
+                StabilizedHoldSimSteps=1000,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    r.check(
+        "27g the range's own endpoints (1 and 1000) are inclusive and pass",
+        "R2_STABILIZED_HOLD_STEPS_RANGE" not in hold_boundaries.codes
+        and "R2_STABILIZED_HOLD_STEPS_RANGE" not in hold_boundaries_high.codes,
+        "The band check is `low <= value <= high`; the documented range's own "
+        "edges must not themselves be rejected. Codes: "
+        f"1={sorted(hold_boundaries.codes)}, "
+        f"1000={sorted(hold_boundaries_high.codes)}",
+    )
+
+    both_hr_problems = evaluate(
+        GeneratedArchetype(
+            row=exemplar_shaped_row(
+                Name="Casualty_Stabilized_HR_BothProblems",
+                # Out of range AND mis-ordered in the same call, so the
+                # combined-code design (one violation, multiple named
+                # problems) is exercised rather than assumed.
+                StabilizedHeartRateMinBpm=210.0,
+                StabilizedHeartRateMaxBpm=205.0,
+            ),
+            triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+        ),
+        seen_names=set(),
+    )
+    both_hr_matches = [
+        v for v in both_hr_problems.violations if v.code == "R2_STABILIZED_HR_BAND"
+    ]
+    both_hr_detail = both_hr_matches[0].detail if both_hr_matches else ""
+    r.check(
+        "27h a band that is both out-of-range and mis-ordered raises exactly "
+        "one combined violation, not two",
+        len(both_hr_matches) == 1,
+        "`_ordered_band` is designed to combine the range check and the "
+        "order check under one code — two separate Violation objects for the "
+        f"same field pair would double-count the same underlying band. Got "
+        f"{len(both_hr_matches)} R2_STABILIZED_HR_BAND violation(s).",
+    )
+    r.check(
+        "27i ...and the detail text names the range problem and the order "
+        "problem both",
+        "StabilizedHeartRateMinBpm is 210" in both_hr_detail
+        and "not strictly below" in both_hr_detail,
+        f"Detail: {both_hr_detail!r}",
     )
 
     # ------------------------------------------------------------------

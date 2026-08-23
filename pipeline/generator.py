@@ -310,8 +310,17 @@ def exemplar_shaped_row(**overrides: Any) -> ArchetypeRow:
         "ConsciousnessAlteredThreshold01": 0.5,
         "ConsciousnessUnconsciousThreshold01": 0.2,
         "CasualtyCharacterAssetPath": (
-            "/Game/GoldenHour/Characters/CasualtyT1/Casualty_01"
+            "/Game/MetaHumans/Gavin/Body/m_med_nrw_body.m_med_nrw_body"
         ),
+        # Group 8 — Stabilization gate (VERB-12, added 2026-08-17). Defaults
+        # mirror the exemplar's own placeholder band: HR 55–110, RR 8–24,
+        # hold 100 sim-steps — see `casualty-archetype-schema.md` § Addendum
+        # 2026-08-17.
+        "StabilizedHeartRateMinBpm": 55.0,
+        "StabilizedHeartRateMaxBpm": 110.0,
+        "StabilizedRespirationRateMinBpm": 8.0,
+        "StabilizedRespirationRateMaxBpm": 24.0,
+        "StabilizedHoldSimSteps": 100,
     }
     values.update(overrides)
     return ArchetypeRow(**values)

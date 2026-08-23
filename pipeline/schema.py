@@ -3,9 +3,12 @@
 The row model mirrors `F_CasualtyArchetypeRow`, the Unreal struct defined in
 `knowledge_base/casualty-archetype-schema.md` (VERB-01 interim decision,
 2026-07-24). That decision record's "Build verification" section records the
-struct as having **23 authored fields**; the DataTable adds the engine's own
-`Name` key column in front of them, which is why the CSV header carries 24
-columns and `ArchetypeRow` declares 24 fields.
+struct as having **23 authored fields** at VERB-01/VERB-02. VERB-12
+(2026-08-17) added five stabilization-gate fields on top of that — see
+`knowledge_base/casualty-archetype-schema.md` § Addendum 2026-08-17 — for
+**28 authored fields** total. The DataTable adds the engine's own `Name` key
+column in front of them, which is why the CSV header carries 29 columns and
+`ArchetypeRow` declares 29 fields.
 
 Field names are deliberately PascalCase Python identifiers rather than the
 snake_case a Python project would normally use. `.claude/rules/data-files.md`
@@ -52,6 +55,16 @@ class ArchetypeRow(BaseModel):
       * Group 5  — Assessment-verb bands
       * Group 6  — Expression bands (consciousness hard-override thresholds)
       * Group 7  — Spawn/visual reference
+      * Group 8  — Stabilization gate (VERB-12, added 2026-08-17)
+
+    Group 8 is appended **after** Group 7, not inserted before it. Verified
+    against the game repo's VERB-12 build spec, which pin-checked the live
+    struct's Break-node output list: "exactly 5 of the Break node's 28
+    outputs are connected (indices 23–27)" — the *last* five of 28, i.e. the
+    five new fields were added to the end of the existing 23, leaving
+    `CasualtyCharacterAssetPath` in its original position rather than being
+    displaced by them. See `casualty-archetype-schema.md` § Addendum
+    2026-08-17.
     """
 
     # `extra="forbid"` is load-bearing: a generator that invents an extra field
@@ -59,7 +72,7 @@ class ArchetypeRow(BaseModel):
     # Rejecting it here turns the mistake into a retryable validation error.
     model_config = ConfigDict(extra="forbid")
 
-    # DataTable key column (engine-supplied, not one of the struct's 23 fields).
+    # DataTable key column (engine-supplied, not one of the struct's 28 fields).
     Name: str
 
     # Group 1 — Pulse-reference.
@@ -100,6 +113,21 @@ class ArchetypeRow(BaseModel):
     # Group 7 — Spawn/visual reference.
     CasualtyCharacterAssetPath: str
 
+    # Group 8 — Stabilization gate (VERB-12, added 2026-08-17). After a
+    # successful intervention, `BP_Casualty.CheckVitalsStabilized` requires
+    # HR and RR to sit inside [Min, Max] continuously for
+    # `StabilizedHoldSimSteps` simulation steps before the casualty counts as
+    # stabilized and the scenario auto-ends. The four band bounds are Float
+    # on the live struct (same type family as every other Bpm field on this
+    # row); `StabilizedHoldSimSteps` is Integer — a count of simulation
+    # steps, not a physiological reading. See `casualty-archetype-schema.md`
+    # § Addendum 2026-08-17.
+    StabilizedHeartRateMinBpm: float
+    StabilizedHeartRateMaxBpm: float
+    StabilizedRespirationRateMinBpm: float
+    StabilizedRespirationRateMaxBpm: float
+    StabilizedHoldSimSteps: int
+
 
 # The CSV column order, derived from the model so it cannot drift from the
 # struct. `selftest.py` case 15a asserts this tuple equals the exemplar CSV's
@@ -109,7 +137,7 @@ CSV_COLUMNS: tuple[str, ...] = tuple(ArchetypeRow.model_fields)
 
 
 class TriageIntent(BaseModel):
-    """The SALT inputs the 24-column CSV cannot carry.
+    """The SALT inputs the row's own CSV columns cannot carry.
 
     Every field here exists because `derive_salt_category` needs it and the row
     struct deliberately does not have it:
@@ -158,11 +186,15 @@ class TriageIntent(BaseModel):
 
 # The authoring-intent fields that are *not* CSV columns, derived by set
 # difference rather than counted by hand. The generated notes file states this
-# count in prose ("Five things below are not columns of the 24-column CSV"), and
-# a hand-typed number there is a falsifiable claim that goes stale the moment a
-# field is added: the file shipped saying "three" while the block beneath it
-# rendered five. Deriving it means the sentence cannot drift from the model, and
-# `selftest.py` case 22e asserts the artifact's stated count against this tuple.
+# count in prose ("Five things below are not columns of the N-column CSV",
+# both numbers read live off this tuple and `CSV_COLUMNS`), and a hand-typed
+# number there is a falsifiable claim that goes stale the moment a field is
+# added: the file shipped saying "three" while the block beneath it rendered
+# five, and separately shipped a stale "24-column" after the row struct grew
+# to 28 authored fields (VERB-12, 2026-08-17) while this sentence was still
+# hand-typed. Deriving both numbers means the sentence cannot drift from the
+# model, and `selftest.py` case 22e asserts the artifact's stated counts
+# against this tuple and `CSV_COLUMNS`.
 NON_CSV_INTENT_FIELDS: tuple[str, ...] = tuple(
     name for name in TriageIntent.model_fields if name not in CSV_COLUMNS
 )

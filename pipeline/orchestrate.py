@@ -1285,8 +1285,8 @@ def write_generated_notes(run: RunResult, path: Path) -> None:
 
     This exists because of a coherence gap in the pipeline's own output. R3
     enforces the "clinically plausible placeholder — SME validation pending"
-    label on `AuthoringNote` — but `AuthoringNote` is not one of the 24
-    DataTable columns, so the label never reaches the file that gets imported.
+    label on `AuthoringNote` — but `AuthoringNote` is not one of the
+    DataTable's columns, so the label never reaches the file that gets imported.
     Searching the generated CSV for the word "placeholder" returned nothing:
     the artifact carrying invented clinical vitals into the game shipped with
     no provenance on it at all, while the rule protecting it lived only in the
@@ -1309,9 +1309,9 @@ def write_generated_notes(run: RunResult, path: Path) -> None:
         f"`{run.model}`",
         f"> **Run at**: {generated_at}",
         "> **Schema authority**: `knowledge_base/casualty-archetype-schema.md` "
-        "(`F_CasualtyArchetypeRow`, 23 authored fields in Groups 1–7; the "
-        "DataTable adds the engine's own `Name` key column, which is why the "
-        "CSV has 24)",
+        f"(`F_CasualtyArchetypeRow`, {len(CSV_COLUMNS) - 1} authored fields; "
+        "the DataTable adds the engine's own `Name` key column, which is why "
+        f"the CSV has {len(CSV_COLUMNS)})",
         "> **Rule enforced on every row below**: "
         "`knowledge_base/triage-system.md` § Formulas — Ground-Truth Category "
         "Derivation",
@@ -1329,8 +1329,8 @@ def write_generated_notes(run: RunResult, path: Path) -> None:
         # falsifiable count in a graded artifact costs more than the gap it hides.
         "There is a second reason specific to this pipeline. "
         f"{_count_word(len(NON_CSV_INTENT_FIELDS)).capitalize()} things "
-        "below are **not columns of the 24-column CSV**, and each is absent "
-        f"for its own documented reason, so all "
+        f"below are **not columns of the {len(CSV_COLUMNS)}-column CSV**, and "
+        "each is absent for its own documented reason, so all "
         f"{_count_word(len(NON_CSV_INTENT_FIELDS))} live here instead, next "
         "to the file they describe.",
         "",

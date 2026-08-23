@@ -74,11 +74,17 @@ _VITALS_REPAIRS: dict[str, dict[str, Any]] = {
 # existing hand-authored row already uses.
 TOURNIQUET_WINDOW_DEFAULT = 120.0
 
-# `casualty-archetype-schema.md` § Addendum 2026-07-26, second correction:
-# "Fill path, current and final unless the row's asset changes again: fill
-# `CasualtyCharacterAssetPath` with
-# `/Game/GoldenHour/Characters/CasualtyT1/Casualty_01`".
-CASUALTY_ASSET_PATH_DEFAULT = "/Game/GoldenHour/Characters/CasualtyT1/Casualty_01"
+# `casualty-archetype-schema.md` § Addendum 2026-07-26, second correction,
+# named this path "current and final unless the row's asset changes again" —
+# it did: § Addendum 2026-08-17 records the live table's
+# `CasualtyCharacterAssetPath` re-pointed to the Gavin MetaHuman body
+# (BP_Casualty's own runtime fallback, CasualtyVisualPath, already used this
+# path). Updated here to the same value so an offline repair for a bad-root
+# path with no `Content/` prefix to strip lands on the current placeholder,
+# not a stale one.
+CASUALTY_ASSET_PATH_DEFAULT = (
+    "/Game/MetaHumans/Gavin/Body/m_med_nrw_body.m_med_nrw_body"
+)
 
 
 def _rebuild(

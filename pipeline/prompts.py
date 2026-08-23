@@ -167,7 +167,8 @@ Field notes:
   digits and underscores only, e.g. Casualty_IED_LegHemorrhage_T1.
 - "CasualtyCharacterAssetPath" must be an Unreal content path starting with
   /Game/. If no specific art asset is known for this casualty, point it at
-  /Game/GoldenHour/Characters/CasualtyT1/Casualty_01 as the placeholder visual.
+  /Game/MetaHumans/Gavin/Body/m_med_nrw_body.m_med_nrw_body as the placeholder
+  visual.
 - The three trajectory fields (UntreatedTrajectoryAssetPath,
   TreatedTrajectoryAssetPath, TrajectoryBranchPointSeconds) are for a fallback
   physiology path that is not active. Leave the two strings empty and the number
@@ -178,6 +179,15 @@ Field notes:
   clinician has reviewed it.
 - "InitialConsciousness01" is a 0..1 reading of how awake the casualty is: 1.0 is
   fully alert and oriented, 0.0 is completely unresponsive.
+- The five Stabilized* fields describe the post-intervention resting band a
+  gate on the casualty checks continuously once treatment is applied:
+  StabilizedHeartRateMinBpm/MaxBpm and StabilizedRespirationRateMinBpm/MaxBpm
+  must each have Min strictly below Max, and should be a clinically plausible
+  resting range for THIS casualty once stabilized — not the same numbers for
+  every archetype; a more severely injured casualty plausibly stabilizes into
+  a wider or higher band than a walking-wounded one. StabilizedHoldSimSteps is
+  a positive whole number of simulation steps the casualty must hold inside
+  both bands continuously before counting as stabilized.
 """
 
 
