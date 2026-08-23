@@ -26,6 +26,9 @@ from typing import Any
 # Source: https://docs.claude.com/en/docs/about-claude/pricing (checked 2026-08-23).
 PRICING: dict[str, dict[str, float]] = {
     "claude-sonnet-4-5": {"input_per_mtok": 3.00, "output_per_mtok": 15.00},
+    # The API resolves the alias above to a dated snapshot id and reports THAT
+    # in message.usage (observed live 2026-08-23); same model, same price.
+    "claude-sonnet-4-5-20250929": {"input_per_mtok": 3.00, "output_per_mtok": 15.00},
 }
 
 
