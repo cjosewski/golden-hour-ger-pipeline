@@ -1,0 +1,136 @@
+{
+  "mode": "live",
+  "calls": [
+    {
+      "role": "generator",
+      "request_key": "ied_leg_hemorrhage_t1",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5459,
+      "output_tokens": 879,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "ied_leg_hemorrhage_t1",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2775,
+      "output_tokens": 901,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "ambulatory_lac_forearm",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5425,
+      "output_tokens": 842,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "ambulatory_lac_forearm",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2817,
+      "output_tokens": 854,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "tension_pneumo_chest",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5427,
+      "output_tokens": 846,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "tension_pneumo_chest",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2548,
+      "output_tokens": 864,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "abdominal_evisceration",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5433,
+      "output_tokens": 978,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "abdominal_evisceration",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 3093,
+      "output_tokens": 1029,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "abdominal_evisceration",
+      "attempt": 3,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2570,
+      "output_tokens": 1113,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "severe_tbi_expectant",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5429,
+      "output_tokens": 861,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "severe_tbi_expectant",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2998,
+      "output_tokens": 894,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "blast_apnea_black",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5403,
+      "output_tokens": 873,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "generator",
+      "request_key": "flash_burn_forearms",
+      "attempt": 1,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 5456,
+      "output_tokens": 837,
+      "stop_reason": "end_turn"
+    },
+    {
+      "role": "refiner",
+      "request_key": "flash_burn_forearms",
+      "attempt": 2,
+      "model": "claude-sonnet-4-5-20250929",
+      "input_tokens": 2748,
+      "output_tokens": 912,
+      "stop_reason": "end_turn"
+    }
+  ],
+  "total_input_tokens": 57581,
+  "total_output_tokens": 12683,
+  "api_call_count": 14,
+  "estimated_cost_usd": 0.362988,
+  "cost_warnings": []
+}

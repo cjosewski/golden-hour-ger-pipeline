@@ -1,0 +1,24 @@
+{
+  "mode": "live",
+  "model": "claude-sonnet-4-5",
+  "requested": 7,
+  "processed": 7,
+  "accepted": 6,
+  "escalated": 1,
+  "total_attempts": 14,
+  "total_refine_attempts": 7,
+  "total_role_calls": 14,
+  "generator_calls": 7,
+  "refiner_calls": 7,
+  "total_input_tokens": 57581,
+  "total_output_tokens": 12683,
+  "api_call_count": 14,
+  "estimated_cost_usd": 0.362988,
+  "run_aborted": false,
+  "abort_reason": "",
+  "max_refine_attempts": 3,
+  "escalated_keys": [
+    "abdominal_evisceration"
+  ],
+  "generated_at": "2026-08-23T19:53:02+00:00"
+}
