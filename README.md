@@ -19,7 +19,7 @@ than scripted animation.
 
 | Criterion | Where it is satisfied |
 |---|---|
-| **Working Pipeline** | [`orchestrate.py`](pipeline/orchestrate.py) runs the full loop with the circuit breaker and writes every artifact. `--offline`: 7 requests, 6 accepted, 1 escalated, 13 drafts, breaker tripped on the designed unfixable item. `--selftest`: 84/84, including two runs driven into a temp directory that prove an escalated row never reaches the CSV and that the run-level breaker actually stops a run. **Live against `claude-sonnet-4-5`**: 7 requested, 5 accepted, 2 escalated, 16 drafts, 16 role calls, breaker tripped on the no-progress policy — same code path, no fixtures ([`output-live/`](output-live)). |
+| **Working Pipeline** | [`orchestrate.py`](pipeline/orchestrate.py) runs the full loop with the circuit breaker and writes every artifact. `--offline`: 7 requests, 6 accepted, 1 escalated, 13 drafts, breaker tripped on the designed unfixable item. `--selftest`: 98/98, including two runs driven into a temp directory that prove an escalated row never reaches the CSV and that the run-level breaker actually stops a run, and two more that drive the per-call usage ledger through the same real loop. **Live against `claude-sonnet-4-5`**: 7 requested, 5 accepted, 2 escalated, 16 drafts, 16 role calls, breaker tripped on the no-progress policy — same code path, no fixtures ([`output-live/`](output-live)). |
 | **Evaluator Quality** | [`salt.py`](pipeline/salt.py) + [`evaluator.py`](pipeline/evaluator.py) are pure Python, zero LLM — the rule is a decision tree written down in a GDD, so it is decidable, and asking a model would trade a guaranteed answer for a probabilistic one. Four rule families, each with a real catch quoted under *What the pipeline caught*, plus an escalation — and each with a second, independent catch against live model output under *What the live run caught*, including a row-key collision with the shipped table that no clinical review would have flagged. Every rule names its authority: a `knowledge_base/` file and section where a document publishes it, and an explicit "physiological invariant" or engine-behaviour label where none does — never blurred. The exception is `GEN_INVALID_JSON`, not a content rule but the synthetic violation a malformed role reply becomes so the loop can retry it; it cites `pipeline/schema.py`. |
 | **Game Connection** | The content type is the real `DT_CasualtyArchetypes`, whose 24-column header the generated CSV reproduces byte-for-byte (self-test 15a guards it), shipped with the sibling notes file the project's own data rule requires. The gap is evidenced, the rule is quoted from `triage-system.md`, the field semantics and vitals gate come from the project's schema decision record, and the single escalation lands on the game's live `[To be designed]` open question. |
 | **ReadMe** | This file: the game, zero-credential commands up front, the verbatim declaration with its provenance caveat, the three bugs this found in my own evaluator, the evidenced gap, the rule with file and section, the diagram, real quoted findings, and an explicit verified-vs-not section. |
@@ -39,7 +39,7 @@ cd golden-hour-ger-pipeline
 uv sync
 
 # Offline — no API key needed, nothing leaves the machine. Grade these two:
-uv run python -m pipeline --selftest     # 84 assertions: SALT truth table, rules, breaker, prompts, CSV contract
+uv run python -m pipeline --selftest     # 98 assertions: SALT truth table, rules, breaker, prompts, CSV contract, usage ledger
 uv run python -m pipeline --offline      # full GER loop with deterministic fixtures
 
 # Live run — EXECUTED 2026-08-18 against `claude-sonnet-4-5`; see "What the live run
@@ -304,12 +304,16 @@ success.
 | [`archetypes.json`](output/archetypes.json) | Full accepted records, including the `triage_intent` the CSV cannot carry |
 | [`ger_log.md`](output/ger_log.md) | Per item, per attempt: the draft, every violation with its authority, **what each refine actually changed**, the verdict |
 | [`escalations/<key>.md`](output/escalations/severe_tbi_expectant.md) | Per tripped item: the trip reason, the attempt history, the decision a human has to make |
-| [`run_summary.json`](output/run_summary.json) | Counts: requested, accepted, escalated, attempts, role calls, mode, model |
+| [`run_summary.json`](output/run_summary.json) | Counts: requested, accepted, escalated, attempts, role calls, mode, model, plus the actual API usage totals below |
+| `usage.json` | The per-call ledger `run_summary.json`'s usage totals are derived from — see [Usage ledger and actual run cost](#usage-ledger-and-actual-run-cost) |
 
-The same six artifacts are written for every run. [`output/`](output) holds the
-deterministic offline run a grader can reproduce with no API key;
+The same seven artifacts are written for every run. [`output/`](output) holds
+the deterministic offline run a grader can reproduce with no API key;
 [`output-live/`](output-live) holds the live run against a real model. Both are
-committed, and neither overwrites the other.
+committed, and neither overwrites the other. `usage.json` and the four
+usage/cost fields on `run_summary.json` are new; the `output/` and
+`output-live/` snapshots committed here predate that addition; re-running
+either mode regenerates them with it.
 
 All are written from a `finally`, so a run that dies part-way still ships
 everything that completed. An escalated row is **never** written to the CSV: a
@@ -317,6 +321,34 @@ row the pipeline knows is incoherent is worse than a missing row, because it
 imports cleanly, looks plausible, and silently supplies the wrong ground truth
 to scoring. Self-test section 22 drives that end to end and reads the CSV back
 to prove it.
+
+## Usage ledger and actual run cost
+
+Every live Generator/Refiner call records its own `usage.input_tokens` and
+`usage.output_tokens` straight off the Anthropic response — plus which role
+made the call, which archetype request it was for, and which attempt number —
+onto a per-run ledger ([`pipeline/usage.py`](pipeline/usage.py)). The ledger
+is written to `usage.json` next to `run_summary.json`, and the same four
+totals (`total_input_tokens`, `total_output_tokens`, `api_call_count`,
+`estimated_cost_usd`) are folded into `run_summary.json` itself, so either
+file carries the same numbers — self-test 26f drives a real run and checks
+the two files agree.
+
+`estimated_cost_usd` is priced from a `PRICING` table keyed by model id. For
+`claude-sonnet-4-5` that is $3.00 per 1M input tokens and $15.00 per 1M
+output tokens — the standard (non-batch) tier published at
+[docs.claude.com/en/docs/about-claude/pricing](https://docs.claude.com/en/docs/about-claude/pricing).
+A model with no `PRICING` entry never crashes the run: `estimated_cost_usd`
+comes back `null`, a `cost_warnings` line names the unpriced model, and every
+other field in both files is still written normally.
+
+`--offline` and `--selftest` make no API calls, so their ledger is always
+empty, `api_call_count` is `0`, both token totals are `0`, and
+`estimated_cost_usd` is `0.0` rather than `null` — a run that made zero calls
+has an actual cost of exactly zero dollars, which is different from a run
+whose cost is unknown. This is the "actual run cost" ELVTR Assignment #10
+asks for: read off the real usage this specific run recorded, not a
+hypothesis applied after the fact.
 
 ## What the pipeline caught
 
@@ -534,8 +566,9 @@ imported into UE 5.8, exactly as the offline artifact has not.
 | [`generator.py`](pipeline/generator.py) | Live generator, JSON extraction, offline fixtures |
 | [`refiner.py`](pipeline/refiner.py) | Live refiner and the offline fixture |
 | [`breaker.py`](pipeline/breaker.py) | Per-item `should_trip` + run-level `RunBreaker` |
+| [`usage.py`](pipeline/usage.py) | Per-call usage ledger + `PRICING`-based cost math |
 | [`orchestrate.py`](pipeline/orchestrate.py) | The GER loop and every output writer |
-| [`selftest.py`](pipeline/selftest.py) | 84 offline assertions |
+| [`selftest.py`](pipeline/selftest.py) | 98 offline assertions |
 | [`__main__.py`](pipeline/__main__.py) | CLI + top-level error guard |
 
 ## What is verified vs. not
@@ -543,10 +576,13 @@ imported into UE 5.8, exactly as the offline artifact has not.
 **Verified by running it, on this machine:**
 
 - `uv sync` on pinned Python 3.13 (system default here is 3.14) — 16 packages.
-- `--selftest`: **84/84 pass, exit 0** — including the GDD's worked example, the
+- `--selftest`: **98/98 pass, exit 0** — including the GDD's worked example, the
   question-(c) inversion guard, the two mutation guards, the vitals gate, the
   JSON extractor against fenced / prose-wrapped / brace-in-string /
-  escaped-quote / no-JSON / truncated input, and the two end-to-end runs above.
+  escaped-quote / no-JSON / truncated input, the two end-to-end runs above, and
+  the usage ledger's cost math plus its wiring into a real (fixture-driven)
+  run of the loop (sections 25–26; see [Usage ledger and actual run
+  cost](#usage-ledger-and-actual-run-cost) below).
 - `--offline`: full loop, exit 0, every artifact written, breaker tripped and
   escalated one item.
 - The generated CSV header is byte-identical to the exemplar's (SHA-256), and
@@ -558,7 +594,9 @@ imported into UE 5.8, exactly as the offline artifact has not.
 - **Determinism**: two consecutive offline runs produce byte-identical
   `DT_CasualtyArchetypes.generated.csv`, `archetypes.json` and
   `escalations/severe_tbi_expectant.md`. `ger_log.md`, the notes file and
-  `run_summary.json` differ only by the timestamp each records.
+  `run_summary.json` differ only by the timestamp each records; `usage.json`
+  carries no timestamp at all, so an offline run's copy is byte-identical
+  every time — it has nothing to record: `--offline` makes no API calls.
 - Every module imports cleanly; `python -m compileall -f pipeline` is clean.
 - **Self-test 24 was mutation-tested rather than assumed.** On a scratch copy I
   cited the SALT rule inside the schema excerpt the prompt slices, and
@@ -614,6 +652,15 @@ imported into UE 5.8, exactly as the offline artifact has not.
   label — so a note carrying both phrases in mangled prose passes. Matching the
   exact string would fail an honest note over an em dash an editor rewrote,
   which is the worse error of the two.
+- **The usage ledger's live capture path.** `_AnthropicRole._complete` reading
+  `message.usage.input_tokens` / `.output_tokens` off a genuine Anthropic
+  reply has not been exercised since it was added — doing so would mean
+  making a live call, which this change deliberately did not. Self-test
+  sections 25–26 prove the cost math and the ledger's wiring into the GER loop
+  against fixtures shaped exactly like `_AnthropicRole` (a `last_usage` dict,
+  set the same way), not against a real response. The next live run
+  (`uv run python -m pipeline --out output-live`) exercises the real path and
+  is the first evidence this bullet can point to.
 
 ---
 

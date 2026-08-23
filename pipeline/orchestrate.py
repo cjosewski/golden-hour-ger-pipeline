@@ -39,6 +39,7 @@ from .schema import (
     SaltCategory,
     Violation,
 )
+from .usage import UsageLedger
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "output"
@@ -189,12 +190,50 @@ def _generation_error_result(exc: GenerationError) -> EvaluationResult:
     )
 
 
+def _record_call_usage(
+    ledger: UsageLedger | None,
+    role_obj: GeneratorRole | RefinerRole,
+    *,
+    role: str,
+    request_key: str,
+    attempt: int,
+) -> None:
+    """Move one role call's captured usage (if any) onto the run's ledger.
+
+    Only `_AnthropicRole` instances (`LiveGenerator`/`LiveRefiner`) carry a
+    `last_usage` attribute — the offline fixtures never set one — so
+    `getattr` returns `None` for offline/selftest roles and nothing is
+    recorded. That is what keeps an offline run's ledger empty with no mode
+    check here: the fixtures simply have nothing to give it. `last_usage` is
+    also `None` after a transport failure (`_AnthropicRole._complete` resets
+    it before every attempt), so a failed call correctly contributes nothing.
+    """
+    if ledger is None:
+        return
+    usage = getattr(role_obj, "last_usage", None)
+    if usage is None:
+        return
+    ledger.record(
+        role=role,
+        request_key=request_key,
+        attempt=attempt,
+        model=usage["model"],
+        input_tokens=usage["input_tokens"],
+        output_tokens=usage["output_tokens"],
+        stop_reason=usage["stop_reason"],
+    )
+    # Consumed, so a role object that somehow went uncalled between two ledger
+    # reads cannot have its last real call double-counted.
+    role_obj.last_usage = None
+
+
 def run_item(
     request: ArchetypeRequest,
     *,
     generator: GeneratorRole,
     refiner: RefinerRole,
     seen_names: set[str],
+    usage_ledger: UsageLedger | None = None,
 ) -> ItemOutcome:
     """Run the full GER loop for one request."""
     outcome = ItemOutcome(request=request)
@@ -209,6 +248,15 @@ def run_item(
 
     while True:
         role_call_failed = False
+        # Decided before the call below reassigns `current` — `current is None`
+        # is exactly the test the call itself uses to choose Generator vs.
+        # Refiner, and the usage ledger needs to attribute the call to the same
+        # role it actually was.
+        role_name = "generator" if current is None else "refiner"
+        role_obj: GeneratorRole | RefinerRole = (
+            generator if current is None else refiner
+        )
+        attempt_number = len(outcome.attempts) + 1
         try:
             if current is None:
                 # First pass, or a retry after the generator returned garbage.
@@ -223,6 +271,14 @@ def run_item(
         else:
             result = evaluate(current, seen_names=seen_names)
             pending_violations = result.violations
+
+        _record_call_usage(
+            usage_ledger,
+            role_obj,
+            role=role_name,
+            request_key=request.key,
+            attempt=attempt_number,
+        )
 
         outcome.attempts.append(
             AttemptRecord(
@@ -286,6 +342,7 @@ class RunResult:
     abort_reason: str = ""
     generator_calls: int = 0
     refiner_calls: int = 0
+    usage_ledger: UsageLedger = field(default_factory=UsageLedger)
 
     @property
     def accepted(self) -> list[ItemOutcome]:
@@ -344,7 +401,13 @@ def run_requests(
     isolation — unit-tested but never proven to actually stop a run. Self-test
     section 23 calls this with a request set built to escalate a majority.
     """
-    run = RunResult(outcomes=[], mode=mode, model=model, requested=len(requests))
+    run = RunResult(
+        outcomes=[],
+        mode=mode,
+        model=model,
+        requested=len(requests),
+        usage_ledger=UsageLedger(mode=mode),
+    )
     run_breaker = RunBreaker()
 
     # Seeded from the live table, not empty. `R4_DUPLICATE_NAME` compares
@@ -363,7 +426,11 @@ def run_requests(
     try:
         for request in requests:
             outcome = run_item(
-                request, generator=generator, refiner=refiner, seen_names=seen_names
+                request,
+                generator=generator,
+                refiner=refiner,
+                seen_names=seen_names,
+                usage_ledger=run.usage_ledger,
             )
             run.outcomes.append(outcome)
             print(_console_line(outcome))
@@ -1038,6 +1105,7 @@ def write_escalation(outcome: ItemOutcome, path: Path) -> None:
 
 def write_run_summary(run: RunResult, path: Path) -> None:
     """Machine-readable counts for the run."""
+    cost_usd, cost_warnings = run.usage_ledger.estimated_cost_usd_and_warnings()
     summary = {
         "mode": run.mode,
         "model": run.model,
@@ -1054,13 +1122,52 @@ def write_run_summary(run: RunResult, path: Path) -> None:
         "total_role_calls": run.generator_calls + run.refiner_calls,
         "generator_calls": run.generator_calls,
         "refiner_calls": run.refiner_calls,
+        # Actual API usage captured off every live role call this run made
+        # (see `pipeline/usage.py`). Zero and empty for `--offline` and
+        # `--selftest`, which contact no model at all. ELVTR Assignment #10:
+        # "Total Actual Run Cost ... calculated from the actual content
+        # generation run, not a hypothesis." The full per-call ledger this is
+        # derived from is `usage.json`, written beside this file.
+        "total_input_tokens": run.usage_ledger.total_input_tokens,
+        "total_output_tokens": run.usage_ledger.total_output_tokens,
+        "api_call_count": run.usage_ledger.api_call_count,
+        "estimated_cost_usd": cost_usd,
         "run_aborted": run.aborted,
         "abort_reason": run.abort_reason,
         "max_refine_attempts": breaker_policy.MAX_REFINE_ATTEMPTS,
         "escalated_keys": [o.request.key for o in run.escalated],
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    if cost_warnings:
+        # Only present when a call was actually made against an unpriced
+        # model — the common case (zero calls, or a priced model) has no key
+        # to explain, matching how `abort_reason` stays empty rather than
+        # present-but-blank when nothing tripped.
+        summary["cost_warnings"] = cost_warnings
     write_text_file(path, json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
+
+
+def write_usage_ledger(run: RunResult, path: Path) -> None:
+    """The per-call API usage evidence `run_summary.json`'s totals are derived from.
+
+    One entry per live Generator/Refiner call actually made this run — model,
+    tokens in, tokens out, stop reason, and which role/request/attempt made
+    the call — plus the same totals `run_summary.json` carries, so either file
+    can be read on its own. Empty ``calls`` and zeroed totals for
+    ``--offline``/``--selftest``, which make no API calls at all.
+    """
+    ledger = run.usage_ledger
+    cost_usd, cost_warnings = ledger.estimated_cost_usd_and_warnings()
+    payload = {
+        "mode": ledger.mode,
+        "calls": [record.as_dict() for record in ledger.records],
+        "total_input_tokens": ledger.total_input_tokens,
+        "total_output_tokens": ledger.total_output_tokens,
+        "api_call_count": ledger.api_call_count,
+        "estimated_cost_usd": cost_usd,
+        "cost_warnings": cost_warnings,
+    }
+    write_text_file(path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 
 
 def _label_status(note: str) -> str:
@@ -1347,3 +1454,4 @@ def write_outputs(run: RunResult, *, output_dir: Path) -> None:
     for outcome in run.escalated:
         write_escalation(outcome, escalations_dir / f"{outcome.request.key}.md")
     write_run_summary(run, output_dir / "run_summary.json")
+    write_usage_ledger(run, output_dir / "usage.json")

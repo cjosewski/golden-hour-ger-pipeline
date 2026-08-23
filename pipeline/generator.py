@@ -169,10 +169,19 @@ class _AnthropicRole:
         self.model = model or resolve_model()
         self.calls = 0
         self._client = anthropic.Anthropic(api_key=require_api_key())
+        # The usage dict for the most recent successful `_complete` call, or
+        # `None`. Reset to `None` before every attempt (see below), so a
+        # transport failure never leaves a stale reading behind for
+        # `orchestrate.py` to pick up as if it belonged to the failed call.
+        # Only `_AnthropicRole` instances carry this attribute at all — the
+        # offline fixtures do not — which is what keeps an offline run's usage
+        # ledger empty with no mode branch needed on the reading side.
+        self.last_usage: dict[str, Any] | None = None
 
     def _complete(self, prompt: str) -> str:
         """Send one prompt, return the concatenated text of the reply."""
         self.calls += 1
+        self.last_usage = None
         try:
             message = self._client.messages.create(
                 model=self.model,
@@ -189,6 +198,19 @@ class _AnthropicRole:
             raise GenerationError(
                 f"The model call failed: {type(exc).__name__}: {exc}"
             ) from exc
+
+        # Captured as soon as the API has answered, before the text-block
+        # extraction below — which can itself raise `GenerationError` on a
+        # reply with no text. Tokens were spent either way, and Assignment
+        # #10's cost figure has to be the actual run cost, not the cost of
+        # only the calls that happened to parse.
+        usage = getattr(message, "usage", None)
+        self.last_usage = {
+            "model": getattr(message, "model", self.model),
+            "input_tokens": getattr(usage, "input_tokens", 0) if usage else 0,
+            "output_tokens": getattr(usage, "output_tokens", 0) if usage else 0,
+            "stop_reason": getattr(message, "stop_reason", None),
+        }
 
         parts = [
             block.text

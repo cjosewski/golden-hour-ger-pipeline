@@ -1,9 +1,10 @@
 """Offline self-test. No API key, no network.
 
-Twenty-four numbered sections covering the SALT derivation, the evaluator's
+Twenty-six numbered sections covering the SALT derivation, the evaluator's
 rule families, the circuit breaker at both levels, the knowledge-base loaders,
-the prompt builders, the CSV contract, the run log's rendering, and the GER
-loop's recovery from a failed role call. Run with:
+the prompt builders, the CSV contract, the run log's rendering, the GER loop's
+recovery from a failed role call, and the per-call usage ledger Assignment #10
+added. Run with:
 
     uv run python -m pipeline --selftest
 
@@ -39,6 +40,16 @@ generator is never shown the SALT rule. Until it was written, that claim rested
 entirely on a comment in `prompts.py`: one added citation in the field-group
 excerpt, or one helpful edit to a brief, would have turned the graded evidence
 into an empty log with nothing failing to say so.
+
+Sections 25 and 26 cover `pipeline/usage.py`'s per-call usage ledger (ELVTR
+Assignment #10's "Total Actual Run Cost ... calculated from the actual content
+generation run, not a hypothesis"): 25 is the cost math and ledger aggregation
+against fixed synthetic numbers, with no role call anywhere in it; 26 drives
+`run_item` and `run_requests` with fixtures shaped like `_AnthropicRole` (a
+`last_usage` attribute, never a real network call) to prove the ledger is
+actually wired to the GER loop — which role made which call, in what order,
+attributed to which request — and that the offline fixtures, which carry no
+such attribute, leave it provably empty rather than empty by omission.
 """
 
 from __future__ import annotations
@@ -46,6 +57,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import io
+import json
 import re
 import tempfile
 from pathlib import Path
@@ -96,6 +108,7 @@ from .schema import (
     Violation,
 )
 from .salt import derive_salt_category
+from .usage import PRICING, UsageLedger, estimate_call_cost_usd
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EXEMPLAR_CSV = REPO_ROOT / "knowledge_base/DT_CasualtyArchetypes.exemplar.csv"
@@ -1789,6 +1802,328 @@ def run_selftest() -> int:
         "24a must not be satisfiable by an empty prompt. Briefs missing from "
         f"their prompt: {briefs_missing}. Prompts missing the field spec: "
         f"{schema_missing}.",
+    )
+
+    # ------------------------------------------------------------------
+    print("")
+    print("[25] Usage ledger — cost math against fixed synthetic numbers")
+    # ------------------------------------------------------------------
+    # No role call anywhere in this section. Assignment #10's PRICING entry is
+    # $3.00 / 1M input tokens and $15.00 / 1M output tokens for
+    # claude-sonnet-4-5 (docs.claude.com/en/docs/about-claude/pricing) —
+    # picked as round numbers here specifically so the expected dollar figure
+    # can be hand-checked from the sentence above rather than trusted.
+    r.check(
+        "25a one million input + one million output tokens costs $18.00",
+        estimate_call_cost_usd("claude-sonnet-4-5", 1_000_000, 1_000_000)
+        == (18.00, None),
+        "$3.00 (1M input) + $15.00 (1M output) = $18.00 exactly, at the "
+        f"PRICING entry {PRICING['claude-sonnet-4-5']}. Got "
+        f"{estimate_call_cost_usd('claude-sonnet-4-5', 1_000_000, 1_000_000)}.",
+    )
+    r.check(
+        "25b a fractional call prices proportionally",
+        estimate_call_cost_usd("claude-sonnet-4-5", 500_000, 200_000)
+        == (1.5 + 3.0, None),
+        "500k input at $3.00/1M is $1.50; 200k output at $15.00/1M is $3.00; "
+        f"total $4.50. Got "
+        f"{estimate_call_cost_usd('claude-sonnet-4-5', 500_000, 200_000)}.",
+    )
+    r.check(
+        "25c zero-token call costs exactly zero, not null",
+        estimate_call_cost_usd("claude-sonnet-4-5", 0, 0) == (0.0, None),
+        "A call that used no tokens is a priced call that cost nothing — "
+        "distinct from an unpriced model, which must report null. Got "
+        f"{estimate_call_cost_usd('claude-sonnet-4-5', 0, 0)}.",
+    )
+    unpriced_cost, unpriced_warning = estimate_call_cost_usd(
+        "claude-opus-99-hypothetical", 1_000, 1_000
+    )
+    r.check(
+        "25d an unpriced model returns null cost plus a warning, never raises",
+        unpriced_cost is None and bool(unpriced_warning),
+        "Requirement: unknown model -> estimated_cost_usd null plus a warning "
+        f"line, never a crash. Got cost={unpriced_cost!r}, "
+        f"warning={unpriced_warning!r}.",
+    )
+
+    empty_ledger = UsageLedger(mode="offline")
+    r.check(
+        "25e an empty ledger totals zero everywhere and costs exactly $0.00",
+        (
+            empty_ledger.total_input_tokens,
+            empty_ledger.total_output_tokens,
+            empty_ledger.api_call_count,
+            empty_ledger.estimated_cost_usd_and_warnings(),
+        )
+        == (0, 0, 0, (0.0, [])),
+        "Requirement: offline mode makes no API calls, so the ledger must be "
+        "empty with zeroed totals — not merely absent. Got input="
+        f"{empty_ledger.total_input_tokens}, output="
+        f"{empty_ledger.total_output_tokens}, calls="
+        f"{empty_ledger.api_call_count}, cost="
+        f"{empty_ledger.estimated_cost_usd_and_warnings()}.",
+    )
+
+    # Three synthetic calls, none of them a real API response: two generator
+    # calls and one refiner call against claude-sonnet-4-5, with round numbers
+    # chosen so the aggregate can be hand-checked. Totals: 300,000 input +
+    # 40,000 output tokens; cost (300,000/1e6 * $3.00) + (40,000/1e6 * $15.00)
+    # = $0.90 + $0.60 = $1.50.
+    aggregate_ledger = UsageLedger(mode="live")
+    aggregate_ledger.record(
+        role="generator", request_key="fixture_a", attempt=1,
+        model="claude-sonnet-4-5", input_tokens=100_000, output_tokens=10_000,
+        stop_reason="end_turn",
+    )
+    aggregate_ledger.record(
+        role="refiner", request_key="fixture_a", attempt=2,
+        model="claude-sonnet-4-5", input_tokens=150_000, output_tokens=20_000,
+        stop_reason="end_turn",
+    )
+    aggregate_ledger.record(
+        role="generator", request_key="fixture_b", attempt=1,
+        model="claude-sonnet-4-5", input_tokens=50_000, output_tokens=10_000,
+        stop_reason="max_tokens",
+    )
+    aggregate_cost, aggregate_warnings = (
+        aggregate_ledger.estimated_cost_usd_and_warnings()
+    )
+    r.check(
+        "25f three synthetic calls aggregate to the hand-computed totals",
+        (
+            aggregate_ledger.total_input_tokens,
+            aggregate_ledger.total_output_tokens,
+            aggregate_ledger.api_call_count,
+            round(aggregate_cost, 6) if aggregate_cost is not None else None,
+            aggregate_warnings,
+        )
+        == (300_000, 40_000, 3, 1.5, []),
+        "Aggregation must sum every recorded call's tokens and price the "
+        f"total from the same PRICING table as a single call. Got input="
+        f"{aggregate_ledger.total_input_tokens}, "
+        f"output={aggregate_ledger.total_output_tokens}, "
+        f"calls={aggregate_ledger.api_call_count}, cost={aggregate_cost}, "
+        f"warnings={aggregate_warnings}.",
+    )
+
+    mixed_ledger = UsageLedger(mode="live")
+    mixed_ledger.record(
+        role="generator", request_key="fixture_c", attempt=1,
+        model="claude-sonnet-4-5", input_tokens=1_000, output_tokens=1_000,
+        stop_reason="end_turn",
+    )
+    mixed_ledger.record(
+        role="generator", request_key="fixture_d", attempt=1,
+        model="claude-opus-99-hypothetical", input_tokens=1_000,
+        output_tokens=1_000, stop_reason="end_turn",
+    )
+    mixed_cost, mixed_warnings = mixed_ledger.estimated_cost_usd_and_warnings()
+    r.check(
+        "25g one unpriced call among priced ones nulls the whole run's total",
+        mixed_cost is None
+        and mixed_ledger.api_call_count == 2
+        and len(mixed_warnings) == 1,
+        "A partial total that silently drops the unpriced call would "
+        "understate the real spend, which is worse than reporting null. "
+        f"Got cost={mixed_cost!r}, calls={mixed_ledger.api_call_count}, "
+        f"warnings={mixed_warnings}.",
+    )
+
+    # ------------------------------------------------------------------
+    print("")
+    print("[26] Usage ledger — wired to the GER loop, not just the math")
+    # ------------------------------------------------------------------
+    # Fixtures shaped exactly like `_AnthropicRole` — a `last_usage` dict set
+    # after every call — so `orchestrate._record_call_usage` is exercised for
+    # real through `run_item`/`run_requests`, with no network call anywhere.
+    # `_AnthropicRole` itself (the SDK call, `message.usage`) is exercised only
+    # by the live path; see README "What is verified vs. not".
+    class _UsageAwareGenerator:
+        def __init__(
+            self, *, input_tokens: int, output_tokens: int, clean: bool = False
+        ) -> None:
+            self.model = "claude-sonnet-4-5"
+            self.calls = 0
+            self.last_usage: dict[str, object] | None = None
+            self._input_tokens = input_tokens
+            self._output_tokens = output_tokens
+            # `clean=False` (the default): broken on purpose (band violation)
+            # so the item needs one refine and both roles get a turn at the
+            # ledger. `clean=True`: a coherent draft that passes on the first
+            # attempt, so the refiner is never called — used where the test
+            # needs exactly one role call to reason about.
+            self._clean = clean
+
+        def generate(self, request: ArchetypeRequest) -> GeneratedArchetype:
+            self.calls += 1
+            self.last_usage = {
+                "model": self.model,
+                "input_tokens": self._input_tokens,
+                "output_tokens": self._output_tokens,
+                "stop_reason": "end_turn",
+            }
+            if self._clean:
+                return _clean_item("Casualty_Selftest_UsageWiringClean")
+            return GeneratedArchetype(
+                row=exemplar_shaped_row(
+                    Name="Casualty_Selftest_UsageWiring",
+                    TourniquetPassWindowSeconds=240.0,
+                ),
+                triage_intent=_intent(DeclaredCategory=SaltCategory.RED),
+            )
+
+    class _UsageAwareRefiner:
+        def __init__(self, *, input_tokens: int, output_tokens: int) -> None:
+            self.model = "claude-sonnet-4-5"
+            self.calls = 0
+            self.last_usage: dict[str, object] | None = None
+            self._input_tokens = input_tokens
+            self._output_tokens = output_tokens
+
+        def refine(
+            self, item: GeneratedArchetype, violations: list[Violation]
+        ) -> GeneratedArchetype:
+            self.calls += 1
+            self.last_usage = {
+                "model": self.model,
+                "input_tokens": self._input_tokens,
+                "output_tokens": self._output_tokens,
+                "stop_reason": "end_turn",
+            }
+            row = item.row.model_copy(
+                update={"TourniquetPassWindowSeconds": 120.0}
+            )
+            return GeneratedArchetype(row=row, triage_intent=item.triage_intent)
+
+    wiring_generator = _UsageAwareGenerator(input_tokens=1_200, output_tokens=300)
+    wiring_refiner = _UsageAwareRefiner(input_tokens=1_500, output_tokens=200)
+    wiring_ledger = UsageLedger(mode="selftest")
+    wiring_request = ArchetypeRequest(
+        key="selftest_usage_wiring",
+        intended_category=SaltCategory.RED,
+        brief="Self-test fixture request; never sent to a model.",
+    )
+    wiring_outcome = run_item(
+        wiring_request,
+        generator=wiring_generator,
+        refiner=wiring_refiner,
+        seen_names=set(),
+        usage_ledger=wiring_ledger,
+    )
+    r.check(
+        "26a the item still completes normally with a ledger attached",
+        wiring_outcome.accepted,
+        "Passing a usage_ledger must not change GER loop behaviour. "
+        f"Accepted={wiring_outcome.accepted}.",
+    )
+    r.check(
+        "26b one record per role call, in call order, correctly attributed",
+        [
+            (rec.role, rec.request_key, rec.attempt)
+            for rec in wiring_ledger.records
+        ]
+        == [
+            ("generator", "selftest_usage_wiring", 1),
+            ("refiner", "selftest_usage_wiring", 2),
+        ],
+        "The ledger must know which role made which call, for which request, "
+        "on which attempt. Got "
+        f"{[(rec.role, rec.request_key, rec.attempt) for rec in wiring_ledger.records]}.",
+    )
+    r.check(
+        "26c the ledger's totals equal the two fixtures' declared usage",
+        (wiring_ledger.total_input_tokens, wiring_ledger.total_output_tokens)
+        == (1_200 + 1_500, 300 + 200),
+        "Got "
+        f"({wiring_ledger.total_input_tokens}, {wiring_ledger.total_output_tokens}).",
+    )
+    r.check(
+        "26d last_usage is consumed, not left to be double-counted",
+        wiring_generator.last_usage is None and wiring_refiner.last_usage is None,
+        "`_record_call_usage` must reset `last_usage` after moving it onto the "
+        f"ledger. Got generator={wiring_generator.last_usage!r}, "
+        f"refiner={wiring_refiner.last_usage!r}.",
+    )
+
+    # A fixture with no `last_usage` attribute at all — exactly the offline
+    # generator/refiner's shape — driven through the same `run_item` with a
+    # ledger attached, to prove the ledger stays empty by the actual attribute
+    # check, not merely because nothing called `.record()` in this test.
+    no_usage_outcome = run_item(
+        _fixture_request("selftest_no_usage_attr", SaltCategory.RED),
+        generator=_ScriptedGenerator(),
+        refiner=_EchoRefiner(),
+        seen_names=set(),
+        usage_ledger=wiring_ledger,
+    )
+    r.check(
+        "26e a role object with no last_usage attribute adds nothing to the ledger",
+        len(wiring_ledger.records) == 2 and no_usage_outcome.request.key
+        == "selftest_no_usage_attr",
+        "Offline/selftest fixtures do not define `last_usage` at all; "
+        "`getattr(role, 'last_usage', None)` must fall through to `None` "
+        f"rather than raising. Ledger still has {len(wiring_ledger.records)} "
+        "record(s) after driving a no-attribute fixture through it.",
+    )
+
+    # End to end through `run_requests`, into a temp directory: both output
+    # files exist, agree with each other, and agree with the ledger the loop
+    # actually built — not just with each other by construction.
+    with tempfile.TemporaryDirectory() as tmp:
+        usage_dir = Path(tmp)
+        # `run_requests` writes every output file itself, in the `finally`
+        # (see `write_outputs`) — including `run_summary.json` and
+        # `usage.json` — so this reads back files the loop actually produced,
+        # the same way sections 22 and 23 read back the CSV and the
+        # escalation report rather than calling a writer separately.
+        run_requests(
+            (_CLEAN_REQUEST,),
+            generator=_UsageAwareGenerator(
+                input_tokens=900, output_tokens=100, clean=True
+            ),
+            refiner=_UsageAwareRefiner(input_tokens=0, output_tokens=0),
+            mode="selftest",
+            model="claude-sonnet-4-5",
+            output_dir=usage_dir,
+        )
+        # The clean generator passes on the first draft, so the refiner
+        # fixture above is never called and only the generator's one call's
+        # usage should reach either file.
+        summary_text = (usage_dir / "run_summary.json").read_text(encoding="utf-8")
+        usage_text = (usage_dir / "usage.json").read_text(encoding="utf-8")
+        summary_payload = json.loads(summary_text)
+        usage_payload = json.loads(usage_text)
+
+    r.check(
+        "26f run_summary.json and usage.json agree on every shared total",
+        summary_payload["total_input_tokens"]
+        == usage_payload["total_input_tokens"]
+        == 900
+        and summary_payload["total_output_tokens"]
+        == usage_payload["total_output_tokens"]
+        == 100
+        and summary_payload["api_call_count"] == usage_payload["api_call_count"] == 1
+        and summary_payload["estimated_cost_usd"] == usage_payload["estimated_cost_usd"],
+        "The two files are written from the same `UsageLedger`, so their "
+        f"totals must match exactly. run_summary.json: {summary_payload}. "
+        f"usage.json: {usage_payload}.",
+    )
+    r.check(
+        "26g usage.json's one call is attributed to the generator, attempt 1",
+        usage_payload["calls"]
+        == [
+            {
+                "role": "generator",
+                "request_key": _CLEAN_REQUEST.key,
+                "attempt": 1,
+                "model": "claude-sonnet-4-5",
+                "input_tokens": 900,
+                "output_tokens": 100,
+                "stop_reason": "end_turn",
+            }
+        ],
+        f"Got {usage_payload['calls']}.",
     )
 
     # ------------------------------------------------------------------
