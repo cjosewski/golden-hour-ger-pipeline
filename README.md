@@ -784,6 +784,3 @@ heart rate (the hand-authored row's value is 71). Playable build:
   (`uv run python -m pipeline --out output-live`) exercises the real path and
   is the first evidence this bullet can point to.
 
----
-
-Chad Josewski — ELVTR Multi-Agent AI for Game Development, Assignment #6
